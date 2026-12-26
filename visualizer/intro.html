@@ -1,0 +1,35 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<link rel="icon" href="/favicon.ico" sizes="any"><link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png"><link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<title>Memphys</title>
+<style>
+  html,body{margin:0;width:100%;height:100%;background:#040a0d;overflow:hidden;cursor:none}
+  video{position:fixed;inset:0;width:100%;height:100%;object-fit:contain;background:#040a0d;transition:opacity .45s cubic-bezier(.23,1,.32,1)}
+  video.fade{opacity:0}
+</style>
+</head>
+<body>
+<video id="v" src="/intro.mp4" autoplay playsinline></video>
+<script>
+  // Plays the startup assembly animation, cross-fades briefly, then hands over to the Living Memphys Face.
+  var FACE = "/faces/memphys/";
+  var gone = false;
+  var v = document.getElementById("v");
+  function go(immediate){
+    if (gone) return;
+    gone = true;
+    if (immediate) { location.replace(FACE); return; }
+    v.classList.add("fade");
+    setTimeout(function(){ location.replace(FACE); }, 260);
+  }
+  v.addEventListener("ended", function(){ go(false); });
+  v.addEventListener("error", function(){ go(true); });
+  v.play().catch(function(){ v.muted = true; v.play().catch(function(){ go(true); }); });
+  document.addEventListener("click", function(){ go(true); });
+  document.addEventListener("keydown", function(){ go(true); });
+  setTimeout(function(){ go(true); }, 15000);
+</script>
+</body>
+</html>

@@ -1,0 +1,55 @@
+# Memphys configuration. No secrets here — those live in .env.
+
+# LLM provider: "openrouter" (free models) or "anthropic" (paid, needs credits)
+provider: "openrouter"
+openrouter_model: "nvidia/nemotron-3.5-super-vl:free"
+openrouter_fallbacks:
+  - "particle-ai/particle-1:free"
+  - "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free"
+  - "openrouter/free"
+
+# TTS provider: "elevenlabs" (your ElevenLabs account, with automatic Kokoro fallback) or "kokoro" (free, local, offline)
+tts_provider: "elevenlabs"
+
+model: "claude-sonnet-5"
+max_tokens: 2048
+system_prompt_path: "prompts/system.txt"
+
+# Tier 3 — voice
+elevenlabs_voice_id: "oaGwHLz3csUaSnc2NBD4"  # Benedict - Smooth, Polished and British
+elevenlabs_model_id: "eleven_flash_v2_5"  # ~0.3-0.4s latency, natural voice
+sample_rate: 16000
+
+# STT provider: "deepgram" (cloud, paid, fast/accurate) or "local" (faster-whisper,
+# free, offline, first use downloads ~1GB of models and is slower on CPU)
+stt_provider: "deepgram"
+stt_keyterms:
+  - "Memphys"
+  - "Obsidian"
+  - "Abuja"
+  - "Mabushi"
+  - "Nyanya"
+  - "Transcorp"
+  - "Transcorp Hilton"
+  - "Gwarinpa"
+  - "Maitama"
+  - "Wuse"
+  - "Lokogoma"
+whisper_model_size: "base.en"  # only used when stt_provider is "local"
+
+# Local TTS fallback (Kokoro) — used automatically if ElevenLabs fails
+kokoro_model_path: "models/kokoro-v1.0.onnx"
+kokoro_voices_path: "models/voices-v1.0.bin"
+kokoro_voice: "bm_george"  # British male
+
+# Tier 5 — heartbeat
+heartbeat_poll_seconds: 10
+quiet_hours_start: 22  # 10pm — non-urgent notices held until quiet_hours_end
+quiet_hours_end: 8     # 8am
+checks:
+  overdue_tasks:
+    interval_seconds: 60
+
+# Post-baseline — wake word ("Memphys"), via ViolaWake
+wake_word_model_path: "models/memphys-wakeword.onnx"
+wake_word_threshold: 0.88  # 0.70 sensitive - 0.90+ conservative (raised to block background TV/speech false triggers)

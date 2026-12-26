@@ -1,0 +1,16 @@
+.env
+credentials.json
+google_token.json
+__pycache__/
+*.pyc
+*.bak
+data/
+.venv/
+models/
+assets/concepts/
+assets/memphys.original.ico
+assets/memphys_new*.png
+assets/memphys_new.ico
+assets/memphys_rounded.ico
+Start Memphys Hidden.vbs
+Start Memphys Minimized.vbs

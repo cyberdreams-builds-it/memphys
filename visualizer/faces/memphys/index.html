@@ -1,0 +1,576 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<link rel="icon" href="/favicon.ico" sizes="any"><link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png"><link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<title>Memphys</title>
+<style>
+  :root {
+    --bg: #040a0d;
+    --ink: #efe6d0;
+    --gold: #e8c067;
+    --gold-bright: #fff1c2;
+    --listen: #6be6d8;
+    --think: #f2a949;
+    --mono: "Cascadia Mono", "SF Mono", Menlo, Consolas, monospace;
+  }
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  html, body {
+    width: 100%; height: 100%;
+    background: var(--bg);
+    overflow: hidden;
+    user-select: none;
+    font-family: var(--mono);
+    color: var(--ink);
+  }
+  canvas#stage {
+    position: fixed; inset: 0;
+    width: 100vw; height: 100vh;
+    display: block;
+  }
+
+  /* Minimal editorial HUD chrome (press C/H or double-click to hide completely) */
+  .hud {
+    position: fixed; inset: 0;
+    pointer-events: none;
+    z-index: 10;
+    transition: opacity 0.45s cubic-bezier(0.23, 1, 0.32, 1);
+  }
+  body.cine .hud { opacity: 0; }
+
+  .corner {
+    position: absolute;
+    width: 20px; height: 20px;
+    border: 1px solid rgba(232, 192, 103, 0.15);
+    transition: border-color 0.35s ease;
+  }
+  .corner.tl { top: 20px; left: 20px; border-right: none; border-bottom: none; }
+  .corner.tr { top: 20px; right: 20px; border-left: none; border-bottom: none; }
+  .corner.bl { bottom: 20px; left: 20px; border-right: none; border-top: none; }
+  .corner.br { bottom: 20px; right: 20px; border-left: none; border-top: none; }
+
+  .top-brand {
+    position: absolute;
+    top: 22px;
+    left: 50%;
+    transform: translateX(-50%);
+    font-size: 10px;
+    letter-spacing: 0.38em;
+    color: rgba(232, 192, 103, 0.40);
+    text-transform: uppercase;
+  }
+
+  .status-pill {
+    position: absolute;
+    bottom: 24px;
+    left: 50%;
+    transform: translateX(-50%);
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 6px 16px;
+    border-radius: 999px;
+    background: rgba(7, 15, 21, 0.72);
+    border: 1px solid rgba(232, 192, 103, 0.18);
+    font-size: 11px;
+    letter-spacing: 0.24em;
+    text-transform: uppercase;
+    color: rgba(239, 230, 208, 0.78);
+    backdrop-filter: blur(8px);
+    transition: border-color 0.3s ease, color 0.3s ease;
+  }
+  .status-dot {
+    width: 7px; height: 7px;
+    border-radius: 50%;
+    background: var(--gold);
+    box-shadow: 0 0 10px var(--gold);
+    transition: background-color 0.25s ease, box-shadow 0.25s ease, transform 0.15s ease-out;
+  }
+  body[data-state="listening"] .status-dot {
+    background: var(--listen);
+    box-shadow: 0 0 12px var(--listen);
+  }
+  body[data-state="listening"] .status-pill {
+    border-color: rgba(107, 230, 216, 0.34);
+    color: #d9fbf7;
+  }
+  body[data-state="listening"] .corner {
+    border-color: rgba(107, 230, 216, 0.28);
+  }
+  body[data-state="thinking"] .status-dot {
+    background: var(--think);
+    box-shadow: 0 0 12px var(--think);
+  }
+  body[data-state="speaking"] .status-dot {
+    background: var(--gold-bright);
+    box-shadow: 0 0 14px var(--gold);
+  }
+
+  .nav-link {
+    position: fixed;
+    right: 28px;
+    bottom: 24px;
+    z-index: 20;
+    font-size: 10px;
+    letter-spacing: 0.2em;
+    color: rgba(232, 192, 103, 0.45);
+    text-decoration: none;
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 0.35s ease, color 0.2s ease;
+  }
+  .nav-link:hover { color: var(--gold-bright); }
+  body.mouse-awake .nav-link {
+    opacity: 1;
+    pointer-events: auto;
+  }
+</style>
+</head>
+<body data-state="idle">
+<canvas id="stage"></canvas>
+
+<div class="hud">
+  <div class="corner tl"></div>
+  <div class="corner tr"></div>
+  <div class="corner bl"></div>
+  <div class="corner br"></div>
+  <div class="top-brand" id="brandLabel">M · E · M · P · H · Y · S</div>
+  <div class="status-pill">
+    <span class="status-dot" id="statusDot"></span>
+    <span id="statusText">STANDBY</span>
+  </div>
+</div>
+<a class="nav-link" href="/" title="Switch visualizer face">FACES</a>
+
+<script src="../../core.js"></script>
+<script>
+(() => {
+  "use strict";
+
+  AV.init({ mic: true });
+
+  const stage = document.getElementById("stage");
+  const ctx = stage.getContext("2d");
+  const field = document.createElement("canvas");
+  const fctx = field.getContext("2d");
+  const archLayer = document.createElement("canvas");
+  const actx = archLayer.getContext("2d");
+
+  const statusText = document.getElementById("statusText");
+  const statusDot = document.getElementById("statusDot");
+  const brandLabel = document.getElementById("brandLabel");
+  const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+  AV.ready(a => {
+    const up = (a.name || "MEMPHYS").toUpperCase();
+    brandLabel.textContent = up.split("").join(" · ");
+    document.title = a.name || "Memphys";
+  });
+
+  // High-res 3D brushed-gold sprites extracted directly from the Memphys crest
+  // Original 2048x2048 coordinate space layout (normalized by arch width = 1238px):
+  const LAYOUT = {
+    refW: 1238,
+    anchorX: 1024.0,
+    anchorY: 991.0,
+    arch:     { cx: 1024.0, cy: 1000.5, w: 1238, h: 595 },
+    eyeLeft:  { cx: 748.0,  cy: 1162.5, w: 318,  h: 233, tilt:  0.24 },
+    eyeRight: { cx: 1300.0, cy: 1158.5, w: 318,  h: 227, tilt: -0.24 },
+  };
+
+  function loadImg(src) {
+    const img = new Image();
+    img.src = src;
+    return img;
+  }
+  const imgArch = loadImg("arch.png");
+  const imgEyeL = loadImg("eye_left.png");
+  const imgEyeR = loadImg("eye_right.png");
+
+  // Mouse curiosity + auto-hiding FACES link
+  let mouseX = 0, mouseY = 0;
+  let mouseTimer = null;
+  addEventListener("mousemove", e => {
+    mouseX = (e.clientX / Math.max(1, innerWidth)) * 2 - 1;
+    mouseY = (e.clientY / Math.max(1, innerHeight)) * 2 - 1;
+    document.body.classList.add("mouse-awake");
+    clearTimeout(mouseTimer);
+    mouseTimer = setTimeout(() => {
+      document.body.classList.remove("mouse-awake");
+      mouseX = 0; mouseY = 0;
+    }, 3000);
+  });
+
+  addEventListener("dblclick", () => document.body.classList.toggle("cine"));
+  addEventListener("keydown", e => {
+    if (e.key === "c" || e.key === "C" || e.key === "h" || e.key === "H") {
+      document.body.classList.toggle("cine");
+    }
+  });
+
+  let W = 0, H = 0, DPR = 1;
+  function resize() {
+    DPR = Math.min(2, devicePixelRatio || 1);
+    W = Math.max(1, Math.floor(innerWidth * DPR));
+    H = Math.max(1, Math.floor(innerHeight * DPR));
+    stage.width = field.width = W;
+    stage.height = field.height = H;
+  }
+  resize();
+  addEventListener("resize", resize);
+
+  // Ambient golden dust motes matching the intro assembly video
+  const MOTES = Array.from({ length: 36 }, (_, i) => ({
+    x: ((i * 73) % 100) / 100,
+    y: ((i * 41) % 100) / 100,
+    r: 0.75 + ((i * 19) % 10) * 0.16,
+    vx: (((i * 29) % 20) - 10) * 0.0013,
+    vy: -0.0038 - ((i * 13) % 10) * 0.0011,
+    phase: i * 1.37,
+  }));
+
+  let clock = 0;
+  let wListen = 0, wThink = 0, wSpeak = 0;
+  let browLift = 0;
+  let eyeOpen = 1;
+  let gazeX = 0, gazeY = 0;
+  let entrance = 0; // smooth entrance settle from intro video
+
+  // Natural asymmetric eye-blink timing (75ms close, 155ms ease-out reopen)
+  let nextBlinkAt = 2.1;
+  let blinkStart = -10;
+  const BLINK_CLOSE = 0.075;
+  const BLINK_OPEN = 0.155;
+
+  const BARS = 30;
+  const smoothBars = new Float32Array(BARS);
+
+  const STATE_LABELS = {
+    idle: "STANDBY",
+    listening: "LISTENING",
+    thinking: "THINKING",
+    speaking: "SPEAKING",
+  };
+  let lastDomState = "";
+
+  function expApproach(cur, target, rate, dts) {
+    return cur + (target - cur) * (1 - Math.exp(-rate * dts));
+  }
+
+  function draw3DEye(img, meta, scale, cx, cy, openness, envSpeak, listenMix, thinkGlow) {
+    const dw = meta.w * scale;
+    const dh = meta.h * scale;
+    const ex = cx + (meta.cx - LAYOUT.anchorX) * scale + gazeX * scale * 22;
+    const ey = cy + (meta.cy - LAYOUT.anchorY) * scale + gazeY * scale * 15;
+
+    // 1. Optical bloom aura behind & through the 3D eye
+    fctx.save();
+    fctx.translate(ex, ey);
+    fctx.rotate(meta.tilt);
+    fctx.scale(1, Math.max(0.12, openness));
+
+    const glowR = dw * (0.72 + envSpeak * 0.24 + listenMix * 0.1);
+    const glowAlpha = Math.min(1, (0.28 + envSpeak * 0.56 + listenMix * 0.22 + thinkGlow * 0.22) * Math.min(1, openness + 0.15));
+    const bGrad = fctx.createRadialGradient(0, 0, dw * 0.04, 0, 0, glowR);
+    if (listenMix > 0.3) {
+      bGrad.addColorStop(0, `rgba(255, 250, 220, ${glowAlpha.toFixed(3)})`);
+      bGrad.addColorStop(0.55, `rgba(115, 232, 218, ${(glowAlpha * 0.62).toFixed(3)})`);
+      bGrad.addColorStop(1, "rgba(0, 0, 0, 0)");
+    } else {
+      bGrad.addColorStop(0, `rgba(255, 245, 198, ${glowAlpha.toFixed(3)})`);
+      bGrad.addColorStop(0.55, `rgba(240, 184, 72, ${(glowAlpha * 0.68).toFixed(3)})`);
+      bGrad.addColorStop(1, "rgba(0, 0, 0, 0)");
+    }
+    fctx.fillStyle = bGrad;
+    fctx.beginPath();
+    fctx.arc(0, 0, glowR, 0, Math.PI * 2);
+    fctx.fill();
+    fctx.restore();
+
+    // 2. Crisp 3D metallic eye sprite, blinking cleanly along its tilted almond axis
+    ctx.save();
+    ctx.translate(ex, ey);
+    if (openness < 0.995 || openness > 1.005) {
+      ctx.rotate(meta.tilt);
+      ctx.scale(1, openness);
+      ctx.rotate(-meta.tilt);
+    }
+    if (img.complete && img.naturalWidth > 0) {
+      ctx.drawImage(img, -dw * 0.5, -dh * 0.5, dw, dh);
+      // Extra live voice-driven core brilliance on stressed syllables
+      const extraBright = envSpeak * 0.42 + thinkGlow * 0.18;
+      if (extraBright > 0.02 && openness > 0.25) {
+        ctx.globalCompositeOperation = "lighter";
+        ctx.globalAlpha = Math.min(0.65, extraBright);
+        ctx.drawImage(img, -dw * 0.5, -dh * 0.5, dw, dh);
+      }
+    }
+    ctx.restore();
+  }
+
+  function draw3DArch(scale, cx, cy, liftPx, sheenWeight) {
+    const dw = Math.max(1, Math.round(LAYOUT.arch.w * scale));
+    const dh = Math.max(1, Math.round(LAYOUT.arch.h * scale));
+    const ax = cx + (LAYOUT.arch.cx - LAYOUT.anchorX) * scale + gazeX * scale * 11;
+    const ay = cy + (LAYOUT.arch.cy - LAYOUT.anchorY) * scale + gazeY * scale * 7 - liftPx;
+
+    if (!imgArch.complete || imgArch.naturalWidth === 0) return;
+
+    if (sheenWeight > 0.03 && !reducedMotion) {
+      // Composite a dynamic specular light sweep across the 3D gold arch using source-atop
+      if (archLayer.width !== dw || archLayer.height !== dh) {
+        archLayer.width = dw;
+        archLayer.height = dh;
+      }
+      actx.globalCompositeOperation = "source-over";
+      actx.clearRect(0, 0, dw, dh);
+      actx.drawImage(imgArch, 0, 0, dw, dh);
+
+      actx.globalCompositeOperation = "source-atop";
+      const sweepPos = ((clock * (0.65 + wThink * 0.55)) % 1.6) - 0.3; // -0.3 .. 1.3
+      const sx = sweepPos * dw;
+      const bandW = dw * 0.24;
+      const sGrad = actx.createLinearGradient(sx - bandW, 0, sx + bandW, dh * 0.4);
+      sGrad.addColorStop(0, "rgba(255, 248, 215, 0)");
+      sGrad.addColorStop(0.5, wListen > 0.4
+        ? `rgba(175, 248, 238, ${(0.34 * sheenWeight).toFixed(3)})`
+        : `rgba(255, 248, 210, ${(0.40 * sheenWeight).toFixed(3)})`);
+      sGrad.addColorStop(1, "rgba(255, 248, 215, 0)");
+      actx.fillStyle = sGrad;
+      actx.fillRect(0, 0, dw, dh);
+
+      ctx.drawImage(archLayer, ax - dw * 0.5, ay - dh * 0.5);
+    } else {
+      ctx.drawImage(imgArch, ax - dw * 0.5, ay - dh * 0.5, dw, dh);
+    }
+  }
+
+  function frame(dt) {
+    AV.tick(dt);
+    const dts = Math.min(0.1, dt / 1000);
+    clock += dts;
+    entrance = expApproach(entrance, 1, 5.5, dts);
+
+    const st = AV.state || "idle";
+    if (st !== lastDomState) {
+      lastDomState = st;
+      document.body.dataset.state = st;
+      statusText.textContent = STATE_LABELS[st] || st.toUpperCase();
+    }
+
+    wListen = expApproach(wListen, st === "listening" ? 1 : 0, 8.5, dts);
+    wThink  = expApproach(wThink,  st === "thinking"  ? 1 : 0, 7.5, dts);
+    wSpeak  = expApproach(wSpeak,  st === "speaking"  ? 1 : 0, 11.0, dts);
+
+    const env = AV.env || 0;
+    const mic = st === "listening" ? Math.max(0.08, AV.micLevel || 0) : 0;
+
+    if (st === "speaking") {
+      statusDot.style.transform = `scale(${(1 + env * 0.45).toFixed(3)})`;
+    } else if (st === "listening") {
+      statusDot.style.transform = `scale(${(1 + mic * 0.4).toFixed(3)})`;
+    } else {
+      statusDot.style.transform = "scale(1)";
+    }
+
+    // Natural blinking
+    if (!reducedMotion && clock >= nextBlinkAt) {
+      blinkStart = clock;
+      nextBlinkAt = clock + 3.4 + Math.random() * 4.2;
+    }
+    let blinkFactor = 1;
+    const bt = clock - blinkStart;
+    if (bt >= 0 && bt < BLINK_CLOSE + BLINK_OPEN) {
+      if (bt < BLINK_CLOSE) {
+        const k = bt / BLINK_CLOSE;
+        blinkFactor = 1 - k * k;
+      } else {
+        const k = (bt - BLINK_CLOSE) / BLINK_OPEN;
+        blinkFactor = 1 - Math.pow(1 - k, 3);
+      }
+    }
+
+    // Sizing & posture
+    const crestTargetW = Math.min(W * 0.52, H * 0.78) * (0.96 + 0.04 * entrance);
+    const scale = crestTargetW / LAYOUT.refW;
+
+    const targetLift = (wListen * 10 + wSpeak * env * 6 - wThink * 3) * DPR;
+    browLift = expApproach(browLift, targetLift, 9, dts);
+
+    const targetOpen = 1.0 + wListen * 0.09 - wThink * 0.16 + wSpeak * env * 0.06;
+    eyeOpen = expApproach(eyeOpen, targetOpen, 10, dts);
+
+    // Living gaze drift + mouse parallax
+    let tGx = 0, tGy = 0;
+    if (!reducedMotion) {
+      const driftX = Math.sin(clock * 0.52) * 0.28 + Math.sin(clock * 1.25) * 0.1;
+      const driftY = Math.cos(clock * 0.41) * 0.2;
+      const scanX = Math.sin(clock * 2.5) * 0.65 * wThink;
+      tGx = (mouseX * 0.75 + driftX * 0.35) * (1 - wThink * 0.6) + scanX;
+      tGy = (mouseY * 0.55 + driftY * 0.3) * (1 - wThink * 0.5);
+    }
+    gazeX = expApproach(gazeX, tGx, 5.5, dts);
+    gazeY = expApproach(gazeY, tGy, 5.5, dts);
+
+    // Clear stage & bloom buffer
+    ctx.fillStyle = "#040a0d";
+    ctx.fillRect(0, 0, W, H);
+    fctx.clearRect(0, 0, W, H);
+
+    const cx = W * 0.5;
+    const breathY = reducedMotion ? 0 : Math.sin(clock * 1.12) * 4.5 * DPR;
+    const cy = H * 0.43 + breathY;
+    const unit = crestTargetW * 0.5;
+
+    // 1. Volumetric ambient aura behind the 3D crest
+    const auraR = unit * (1.55 + env * 0.2 + wListen * 0.12);
+    const bgAura = ctx.createRadialGradient(cx, cy, unit * 0.06, cx, cy, auraR);
+    const auraAlpha = 0.14 + env * 0.11 + wThink * 0.05 + wListen * 0.06;
+    if (wListen > 0.35) {
+      bgAura.addColorStop(0, `rgba(105, 218, 206, ${(auraAlpha * 0.65).toFixed(3)})`);
+      bgAura.addColorStop(0.48, `rgba(185, 138, 48, ${(auraAlpha * 0.42).toFixed(3)})`);
+    } else {
+      bgAura.addColorStop(0, `rgba(218, 165, 65, ${auraAlpha.toFixed(3)})`);
+      bgAura.addColorStop(0.5, `rgba(92, 64, 22, ${(auraAlpha * 0.38).toFixed(3)})`);
+    }
+    bgAura.addColorStop(1, "rgba(4, 10, 13, 0)");
+    ctx.fillStyle = bgAura;
+    ctx.fillRect(0, 0, W, H);
+
+    // 2. Drifting golden dust motes
+    if (!reducedMotion) {
+      const moteSpeed = 1 + wThink * 1.15 + wSpeak * env * 1.35;
+      for (const m of MOTES) {
+        m.x = (m.x + m.vx * dts * moteSpeed + 1) % 1;
+        m.y = (m.y + m.vy * dts * moteSpeed + 1) % 1;
+        const twinkle = 0.25 + 0.75 * Math.pow(0.5 + 0.5 * Math.sin(clock * 1.85 + m.phase), 2);
+        const mx = m.x * W, my = m.y * H;
+        const dist = Math.hypot(mx - cx, my - cy) / Math.max(1, unit * 1.8);
+        const vig = Math.max(0, 1 - dist * 0.7);
+        const a = twinkle * vig * (0.3 + env * 0.22);
+        if (a > 0.02) {
+          fctx.fillStyle = `rgba(244, 202, 112, ${a.toFixed(3)})`;
+          fctx.beginPath();
+          fctx.arc(mx, my, m.r * DPR, 0, Math.PI * 2);
+          fctx.fill();
+        }
+      }
+    }
+
+    // 3. Thinking orbital astrolabe halo behind the 3D crest
+    if (wThink > 0.01) {
+      fctx.save();
+      fctx.translate(cx, cy - unit * 0.03);
+      for (let k = 0; k < 2; k++) {
+        const start = clock * (2.0 - k * 0.75) + k * Math.PI;
+        const span = 0.95 + 0.25 * Math.sin(clock * 2.8 + k);
+        fctx.strokeStyle = `rgba(246, 188, 82, ${(0.44 * wThink).toFixed(3)})`;
+        fctx.lineWidth = (2.2 - k * 0.7) * DPR;
+        fctx.lineCap = "round";
+        fctx.beginPath();
+        fctx.ellipse(0, 0, unit * (1.06 + k * 0.07), unit * (0.64 + k * 0.05), 0, start, start + span);
+        fctx.stroke();
+      }
+      fctx.restore();
+    }
+
+    // 4. Render the 3D Brushed-Gold Arch & 3D Glowing Eyes
+    const sheenWeight = Math.max(0.18, wThink * 0.95, wSpeak * env * 0.9, wListen * 0.5);
+    draw3DArch(scale, cx, cy, browLift, sheenWeight);
+
+    const effOpen = Math.max(0.06, eyeOpen * blinkFactor);
+    const thinkL = wThink * (0.5 + 0.5 * Math.sin(clock * 4.0));
+    const thinkR = wThink * (0.5 + 0.5 * Math.sin(clock * 4.0 + 1.4));
+    draw3DEye(imgEyeL, LAYOUT.eyeLeft,  scale, cx, cy, effOpen, env * wSpeak, wListen, thinkL);
+    draw3DEye(imgEyeR, LAYOUT.eyeRight, scale, cx, cy, effOpen, env * wSpeak, wListen, thinkR);
+
+    // 5. Harmonic Voice & Listening Waveform Ribbon beneath the face
+    const waveY = cy + unit * 0.68;
+    const waveHalfW = unit * 0.92;
+    const activeAudio = Math.max(wSpeak, wListen * 0.9);
+
+    for (let i = 0; i < BARS; i++) {
+      let targetBar = 0;
+      if (st === "speaking") {
+        const sIdx = Math.min(63, Math.floor((i / BARS) * 48));
+        targetBar = AV.samples[sIdx] * (1 - (i / BARS) * 0.32);
+      } else if (st === "listening") {
+        const wave = 0.55 + 0.45 * Math.sin(clock * 6.4 - i * 0.36);
+        targetBar = mic * wave * (1 - (i / BARS) * 0.48);
+      } else if (st === "thinking") {
+        targetBar = 0.07 * Math.max(0, Math.sin(clock * 4.0 - i * 0.3));
+      }
+      smoothBars[i] = expApproach(smoothBars[i], targetBar, 18, dts);
+    }
+
+    const baseLineAlpha = 0.13 + activeAudio * 0.26 + wThink * 0.12;
+    const lineGrad = ctx.createLinearGradient(cx - waveHalfW, waveY, cx + waveHalfW, waveY);
+    lineGrad.addColorStop(0, "rgba(232, 192, 103, 0)");
+    lineGrad.addColorStop(0.5, wListen > 0.4
+      ? `rgba(120, 232, 220, ${baseLineAlpha.toFixed(3)})`
+      : `rgba(236, 194, 104, ${baseLineAlpha.toFixed(3)})`);
+    lineGrad.addColorStop(1, "rgba(232, 192, 103, 0)");
+    ctx.strokeStyle = lineGrad;
+    ctx.lineWidth = 1.1 * DPR;
+    ctx.beginPath();
+    ctx.moveTo(cx - waveHalfW, waveY);
+    ctx.lineTo(cx + waveHalfW, waveY);
+    ctx.stroke();
+
+    const maxAmp = unit * 0.24;
+    const stepX = waveHalfW / BARS;
+    const isListenColor = wListen > 0.45 && wSpeak < 0.2;
+
+    for (let i = 0; i < BARS; i++) {
+      const amp = smoothBars[i] * maxAmp;
+      if (amp < 0.8 * DPR) continue;
+      const taper = 1 - Math.pow(i / BARS, 1.6);
+      const h = Math.max(1.2 * DPR, amp * taper);
+      const alpha = Math.min(0.95, 0.26 + smoothBars[i] * 0.85) * taper;
+      const color = isListenColor
+        ? `rgba(118, 236, 222, ${alpha.toFixed(3)})`
+        : `rgba(248, 208, 114, ${alpha.toFixed(3)})`;
+
+      ctx.strokeStyle = color;
+      fctx.strokeStyle = color;
+      const lw = Math.max(1.6 * DPR, stepX * 0.42);
+      ctx.lineWidth = lw;
+      fctx.lineWidth = lw;
+      ctx.lineCap = "round";
+      fctx.lineCap = "round";
+
+      const offsets = i === 0 ? [0] : [-i * stepX, i * stepX];
+      for (const dx of offsets) {
+        const x = cx + dx;
+        ctx.beginPath();
+        ctx.moveTo(x, waveY - h);
+        ctx.lineTo(x, waveY + h * 0.68);
+        ctx.stroke();
+
+        fctx.beginPath();
+        fctx.moveTo(x, waveY - h * 0.85);
+        fctx.lineTo(x, waveY + h * 0.55);
+        fctx.stroke();
+      }
+    }
+
+    // 6. Whole-field additive optical bloom
+    AV.util.bloomBlit(ctx, field, W, H);
+  }
+
+  if (AV.shot) {
+    AV.shotRun(frame);
+  } else {
+    let prev = performance.now();
+    const loop = now => {
+      const dt = Math.min(100, Math.max(1, now - prev));
+      prev = now;
+      frame(dt);
+      requestAnimationFrame(loop);
+    };
+    requestAnimationFrame(loop);
+  }
+})();
+</script>
+</body>
+</html>
