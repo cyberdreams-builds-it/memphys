@@ -76,3 +76,7 @@ flowchart LR
 ## Attribution & License
 
 - The `visualizer/` framework (`server.py`, `core.js`, and base faces) is adapted from **ai-visualizer** by Jared Rhodenizer under the **GNU Affero General Public License v3.0 (AGPL-3.0-or-later)** — see [visualizer/LICENSE](visualizer/LICENSE).
+
+---
+
+Made by Isaac Peter.
